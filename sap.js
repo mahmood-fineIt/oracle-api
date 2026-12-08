@@ -1,8 +1,9 @@
 // Mock SAP S/4HANA (SAP Integration Suite) for HiveIQ's SAP integration.
-// Standalone: `node sap.js` (port 5070). It does not touch server.js or the Oracle mock.
+// Mounted by server.js under the same host as the Oracle mock; or standalone: `node sap.js` (port 5070).
 // Implements the four endpoints of the "HiveIQ – SAP S/4HANA Interface Specification":
 // POST + JSON, Basic auth, entities / accounts / trial-balance / dimensions.
 import express from 'express';
+import { pathToFileURL } from 'url';
 
 const PORT = process.env.SAP_PORT || 5070;
 export const SAP_USER = process.env.MOCK_SAP_USER || 'sb-hiveiq-test';
@@ -169,12 +170,12 @@ function trialBalance(entityCode, fiscalYear, period) {
 
 // ── Server ────────────────────────────────────────────────────
 
-const app = express();
-app.use(express.json());
-app.use((req, _res, next) => { console.log(`${new Date().toISOString()} ${req.method} ${req.originalUrl} ${JSON.stringify(req.body || {})}`); next(); });
-app.get('/health', (_req, res) => res.json({ ok: true, user: SAP_USER }));
+// sapRouter serves /http/hiveiq/* — mounted by server.js (live: same host as the Oracle mock),
+// or run on its own with `node sap.js`.
+export const sapRouter = express.Router();
+sapRouter.use('/http/hiveiq', express.json());
 
-app.use('/http/hiveiq', (req, res, next) => {
+sapRouter.use('/http/hiveiq', (req, res, next) => {
   const [scheme, encoded] = (req.headers.authorization || '').split(' ');
   if (scheme === 'Basic' && encoded) {
     const [u, ...rest] = Buffer.from(encoded, 'base64').toString().split(':');
@@ -186,20 +187,20 @@ app.use('/http/hiveiq', (req, res, next) => {
 const fail = (res, status, message) => res.status(status).json({ status: 'Failed', message });
 const known = (code) => ENTITIES.some((e) => e.entity_code === code);
 
-app.post('/http/hiveiq/entities', (_req, res) => res.json(ENTITIES));
+sapRouter.post('/http/hiveiq/entities', (_req, res) => res.json(ENTITIES));
 
-app.post('/http/hiveiq/accounts', (req, res) => {
+sapRouter.post('/http/hiveiq/accounts', (req, res) => {
   const code = String(req.body?.entity_code || '');
   if (!code) return fail(res, 400, 'entity_code is required');
   res.json(known(code) ? ACCOUNTS.map((a) => ({ blocked: false, dimensions: {}, ...a })) : []);
 });
 
-app.post('/http/hiveiq/dimensions', (req, res) => {
+sapRouter.post('/http/hiveiq/dimensions', (req, res) => {
   const code = String(req.body?.entity_code || '');
   res.json(!code || known(code) ? DIMENSIONS.map((d) => ({ ...d, values: d.values.map((v) => ({ blocked: false, ...v })) })) : []);
 });
 
-app.post('/http/hiveiq/trial-balance', (req, res) => {
+sapRouter.post('/http/hiveiq/trial-balance', (req, res) => {
   const { entity_code: code, fiscal_year: fy, period, page, page_size: size } = req.body || {};
   if (!code || !/^\d{4}$/.test(String(fy || '')) || !/^(0[1-9]|1[0-6])$/.test(String(period || ''))) {
     return fail(res, 400, 'entity_code, fiscal_year (YYYY) and period (01–16) are required');
@@ -209,8 +210,15 @@ app.post('/http/hiveiq/trial-balance', (req, res) => {
   res.json(rows);
 });
 
-app.listen(PORT, () => {
-  console.log(`Mock SAP S/4HANA (Integration Suite) on http://localhost:${PORT}`);
-  console.log(`Base URL: http://localhost:${PORT}   Basic auth: ${SAP_USER} / ${SAP_PASSWORD}`);
-  console.log(`Data: entities 1000 (SAR) and 2000 (AED), periods ${PERIODS[0]} to ${PERIODS[PERIODS.length - 1]}`);
-});
+// Standalone only when run directly (`node sap.js`), not when server.js imports it.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const app = express();
+  app.use((req, _res, next) => { console.log(`${new Date().toISOString()} ${req.method} ${req.originalUrl}`); next(); });
+  app.get('/health', (_req, res) => res.json({ ok: true, user: SAP_USER }));
+  app.use(sapRouter);
+  app.listen(PORT, () => {
+    console.log(`Mock SAP S/4HANA (Integration Suite) on http://localhost:${PORT}`);
+    console.log(`Base URL: http://localhost:${PORT}   Basic auth: ${SAP_USER} / ${SAP_PASSWORD}`);
+    console.log(`Data: entities 1000 (SAR) and 2000 (AED), periods ${PERIODS[0]} to ${PERIODS[PERIODS.length - 1]}`);
+  });
+}

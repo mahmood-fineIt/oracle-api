@@ -5,6 +5,7 @@ import express from 'express';
 import AdmZip from 'adm-zip';
 import { ikeaRouter, IKEA_USER, IKEA_PASSWORD } from './ikea.js';
 import { cashForecastRouter, CF_USER, CF_PASSWORD } from './cashforecast.js';
+import { sapRouter } from './sap.js';
 
 const PORT = process.env.PORT || 5050;
 const USERNAME = process.env.MOCK_USER || 'fusion.integration';
@@ -297,6 +298,9 @@ app.get('/mock/jobs', (_req, res) => res.json([...jobs.values()].map(({ rows, ..
 app.get('/mock/journals', (_req, res) => res.json(journals));
 app.get('/mock/accounts', (_req, res) => res.json(ACCOUNT_COMBINATIONS.map(c => ({ code: c.ConcatenatedSegments, name: c.Description, enabled: c.EnabledFlag === 'Y' }))));
 app.post('/mock/reset', (_req, res) => { jobs.clear(); journals.length = 0; res.json({ ok: true }); });
+
+// Mock SAP S/4HANA (Integration Suite) for HiveIQ: /http/hiveiq/*, its own Basic auth — see sap.js.
+app.use(sapRouter);
 
 // Basic auth on everything under the Fusion base path
 app.use(BASE, (req, res, next) => {
